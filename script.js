@@ -70,6 +70,7 @@ sessionStorage.setItem('ot_session',JSON.stringify(currentUser));
 loadAccountData();
 go('home');
 toast('Login berhasil!');
+};
 $('#dest-btn').onclick=()=>{const q=$('#dest-search').value.trim();go('packages');$('#pkg-search').value=q;renderPackages(q)};$('#dest-search').onkeydown=e=>{if(e.key==='Enter')$('#dest-btn').click()};$('#pkg-search').oninput=e=>renderPackages(e.target.value,document.querySelector('#package-filters .chosen')?.dataset.filter||'Semua');
 $$('#package-filters button').forEach(b=>b.onclick=()=>{$$('#package-filters button').forEach(x=>x.classList.remove('chosen'));b.classList.add('chosen');renderPackages($('#pkg-search').value,b.dataset.filter)});
 $('#gallery-prev').onclick=()=>shiftGallery('detail-gallery',-1);$('#gallery-next').onclick=()=>shiftGallery('detail-gallery',1);$('#service-prev').onclick=()=>shiftGallery('service-gallery',-1);$('#service-next').onclick=()=>shiftGallery('service-gallery',1);
