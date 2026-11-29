@@ -1,162 +1,81 @@
-// OneTrip demo app: local authentication + local data storage + editable destination photos.
-const P={
- jogja:{name:"Jogja Heritage Trip",price:600000,duration:"3D2N",include:"Hotel + Transport",loc:"Jogja",img:"https://images.unsplash.com/photo-1596402184320-417e7178b2cd?auto=format&fit=crop&w=1000&q=85",desc:"Jelajahi pesona Yogyakarta melalui perjalanan budaya, landmark bersejarah, dan pengalaman lokal yang berkesan. Nikmati perjalanan nyaman dengan fasilitas pilihan."},
- bali:{name:"Bali Getaway",price:1200000,duration:"4D3N",include:"Hotel + Tiket Wisata",loc:"Bali",img:"https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=1000&q=85",desc:"Nikmati suasana tropis Bali, pantai yang menawan, dan destinasi wisata ikonik. Cocok untuk liburan santai bersama orang tersayang."},
- bandung:{name:"Bandung Explore",price:450000,duration:"2D1N",include:"Hotel + Transport",loc:"Bandung",img:"https://images.unsplash.com/photo-1519681407780-8e6c2a5a8a1b?auto=format&fit=crop&w=1000&q=85",desc:"Temukan udara sejuk, panorama alam, dan kuliner khas Bandung dalam perjalanan singkat yang menyenangkan."}
-};
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const fmt=n=>"Rp "+Number(n).toLocaleString("id-ID");
-let current="jogja",qty=1,cart=JSON.parse(localStorage.getItem("ot_cart")||"[]"),payment="GoPay",promo=false,orderTab="Aktif";
-let currentUser=null, authMode="login", ordered=JSON.parse(localStorage.getItem("ot_orders")||"[]");
-let db;
-function toast(s){let t=$("#toast");t.textContent=s;t.classList.add("show");clearTimeout(window.tt);window.tt=setTimeout(()=>t.classList.remove("show"),2300)}
-function readUsers(){try{return JSON.parse(localStorage.getItem("ot_users")||"[]")}catch{return []}}
-function saveUsers(v){localStorage.setItem("ot_users",JSON.stringify(v))}
-async function hashPassword(s){const bytes=new TextEncoder().encode(s);const digest=await crypto.subtle.digest("SHA-256",bytes);return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("")}
-async function seedAdmin(){
- const users=readUsers();
- if(!users.some(u=>u.email==="admin@onetrip.demo")){
-   users.push({name:"Admin OneTrip",email:"admin@onetrip.demo",passwordHash:await hashPassword("admin123"),role:"admin"});
-   saveUsers(users);
- }
-}
-function openDB(){return new Promise((resolve,reject)=>{
- const req=indexedDB.open("OneTripLocalDB",1);
- req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains("photos"))d.createObjectStore("photos")};
- req.onsuccess=()=>{db=req.result;resolve(db)};req.onerror=()=>reject(req.error);
-})}
-function photoStore(mode="readonly"){return db.transaction("photos",mode).objectStore("photos")}
-function savePhoto(id,blob){return new Promise((resolve,reject)=>{const r=photoStore("readwrite").put(blob,id);r.onsuccess=()=>resolve();r.onerror=()=>reject(r.error)})}
-function getPhoto(id){return new Promise((resolve,reject)=>{const r=photoStore().get(id);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)})}
-async function applySavedPhotos(){
- for(const id of Object.keys(P)){
-   const blob=await getPhoto(id);
-   if(blob){const url=URL.createObjectURL(blob);P[id].img=url;
-     $$(`[data-image-id="${id}"]`).forEach(img=>img.src=url);
-   }
- }
-}
-function saveCart(){localStorage.setItem("ot_cart",JSON.stringify(cart))}
-function saveOrders(){localStorage.setItem("ot_orders",JSON.stringify(ordered))}
-function go(id){
- if(!currentUser && id!=="auth"){showAuth();return}
- if(id==="admin" && currentUser.role!=="admin"){toast("Menu ini hanya tersedia untuk admin demo.");id="profile"}
- document.body.classList.remove("logged-out");
- $$(".screen").forEach(x=>x.classList.toggle("active",x.id===id));
- $$("[data-go]").forEach(x=>x.classList.toggle("active",x.dataset.go===id));
- window.scrollTo({top:0,behavior:"smooth"});
- if(id==="cart")drawCart();if(id==="orders")drawOrders();if(id==="admin")drawAdmin();
-}
-function showAuth(){ document.body.classList.add("logged-out"); $$(".screen").forEach(x=>x.classList.toggle("active",x.id==="auth")); }
-function setAuthMode(mode){
- authMode=mode;const register=mode==="register";
- $("#auth-title").textContent=register?"Buat Akun OneTrip":"Masuk ke OneTrip";
- $("#auth-desc").textContent=register?"Daftar untuk mulai merencanakan perjalananmu.":"Masuk untuk menyimpan rencana perjalananmu.";
- $("#name-field").classList.toggle("hidden",!register);
- $("#auth-name").required=register;
- $("#auth-password").autocomplete=register?"new-password":"current-password";
- $("#auth-submit").textContent=register?"Daftar Sekarang →":"Masuk →";
- $("#auth-switch-label").textContent=register?"Sudah punya akun?":"Belum punya akun?";
- $("#auth-switch").textContent=register?"Masuk":"Daftar";
-}
-function refreshProfile(){
- if(!currentUser)return;
- $("#profile-name").textContent=currentUser.name;
- $("#profile-email").textContent=currentUser.email;
- $("#profile-avatar").textContent=(currentUser.name||"U").trim().charAt(0).toUpperCase();
- const isAdmin=currentUser.role==="admin";
- $$(".admin-nav,.admin-profile").forEach(x=>x.classList.toggle("hidden",!isAdmin));
-}
-async function showPkg(id){
- current=id;let p=P[id];if(!p)return;
- $("#detail-img").src=p.img;$("#detail-name").textContent=p.name;$("#detail-price").textContent=fmt(p.price);$("#detail-bottom").textContent=fmt(p.price);$("#detail-desc").textContent=p.desc;
- $("#booking-img").src=p.img;$("#booking-name").textContent=p.name;$("#booking-price").textContent=fmt(p.price)+"/pax";$("#success-dest").textContent=p.loc;
- qty=1;totals();go("detail");
-}
-function list(q=""){
- let box=$("#pkg-list");box.innerHTML="";
- Object.entries(P).filter(([id,p])=>(p.name+" "+p.loc).toLowerCase().includes(q.toLowerCase())).forEach(([id,p])=>{
-  let el=document.createElement("article");el.className="pkg-card";el.innerHTML=`<img data-image-id="${id}" src="${p.img}" alt="${p.loc}"><div class="pkg-info"><h3>${p.name}</h3><small>◷ ${p.duration} · ${p.include}</small><div class="rating">★ 4.8 <small>· 12rb ulasan</small></div><strong>${fmt(p.price)} <em>/pax</em></strong></div>`;
-  el.onclick=()=>showPkg(id);box.append(el);
- });
-}
-function totals(){let p=P[current],sub=p.price*qty,all=sub+5000;$("#qty").textContent=qty;$("#subtotal").textContent=fmt(sub);$("#total").textContent=fmt(all);$("#pay-total").textContent=fmt(all-(promo?25000:0))}
-function drawCart(){
- let box=$("#cart-items");$("#cart-count").textContent=cart.length;
- if(!cart.length){box.innerHTML='<div class="empty">▤<b>Keranjangmu masih kosong</b><p>Tambahkan layanan untuk mulai merencanakan perjalanan.</p><button class="outline" data-go="nonpackage">Jelajahi layanan</button></div>';$("#cart-cost").classList.remove("visible");return}
- box.innerHTML=cart.map((x,i)=>`<div class="cart-row"><span>${x.icon}</span><div><b>${x.name}</b><small>${fmt(x.price)}</small></div><button data-remove="${i}">×</button></div>`).join("");
- $("#cart-cost").classList.add("visible");$("#cart-total").textContent=fmt(cart.reduce((a,x)=>a+x.price,0));
- $$("[data-remove]").forEach(b=>b.onclick=()=>{cart.splice(+b.dataset.remove,1);saveCart();drawCart()});
-}
-function drawOrders(){
- let c=$("#order-content");
- if(!ordered.length){c.innerHTML='<div class="empty">⌖<b>Belum ada pesanan</b><p>Pesananmu akan muncul di sini setelah berhasil dibuat.</p><button class="outline" data-go="packages">Cari perjalanan</button></div>';return}
- const shown=orderTab==="Aktif"?ordered:ordered.filter(o=>o.status==="Selesai");
- if(!shown.length){c.innerHTML='<div class="empty">✓<b>Belum ada perjalanan selesai</b><p>Perjalanan selesai akan tersimpan di sini.</p></div>';return}
- c.innerHTML=shown.map(o=>`<div class="cart-row"><img src="${o.img}" style="width:95px;height:80px;object-fit:cover;border-radius:10px"><div><b>${o.name}</b><small>${o.code} · ${o.date}</small><small style="color:#2e9e6b">● ${o.status.toUpperCase()}</small><b>${fmt(o.total)}</b></div></div>`).join("");
-}
-function drawAdmin(){
- if(currentUser?.role!=="admin")return;
- $("#admin-packages").innerHTML=Object.entries(P).map(([id,p])=>`<div class="admin-item"><img data-image-id="${id}" src="${p.img}" alt="${p.loc}"><div class="admin-copy"><b>${p.name}</b><small>${p.loc} · ${fmt(p.price)}</small><label class="outline upload-label">Pilih Foto Baru<input type="file" accept="image/*" data-upload="${id}" hidden></label></div></div>`).join("");
- applySavedPhotos();
- $$("[data-upload]").forEach(input=>input.onchange=async e=>{
-   const file=e.target.files?.[0];if(!file)return;
-   if(!file.type.startsWith("image/")){toast("Pilih file gambar.");return}
-   if(file.size>8*1024*1024){toast("Ukuran foto maksimal 8 MB.");return}
-   try{
-    const img=await createImageBitmap(file);const canvas=document.createElement("canvas");
-    const scale=Math.min(1,1400/Math.max(img.width,img.height));canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
-    canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.82));
-    await savePhoto(input.dataset.upload,blob);
-    const url=URL.createObjectURL(blob);P[input.dataset.upload].img=url;
-    $$(`[data-image-id="${input.dataset.upload}"]`).forEach(el=>el.src=url);
-    if(current===input.dataset.upload){$("#detail-img").src=url;$("#booking-img").src=url}
-    toast("Foto "+P[input.dataset.upload].loc+" berhasil diganti.");
-   }catch(err){console.error(err);toast("Foto belum berhasil disimpan. Coba gambar lain.")}
- });
-}
-$$("[data-go]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.go)));
-$$("[data-pkg]").forEach(b=>b.onclick=()=>showPkg(b.dataset.pkg));
-$("#pkg-search").oninput=e=>list(e.target.value);
-$("#dest-btn").onclick=()=>{let q=$("#dest-search").value.toLowerCase(),hit=Object.entries(P).find(([id,p])=>(p.name+" "+p.loc).toLowerCase().includes(q));if(hit)showPkg(hit[0]);else{go("packages");$("#pkg-search").value=$("#dest-search").value;list($("#pkg-search").value)}};
-$("#dest-search").onkeydown=e=>{if(e.key==="Enter")$("#dest-btn").click()};
-$$("[data-filter]").forEach(b=>b.onclick=()=>{$$("[data-filter]").forEach(x=>x.classList.remove("chosen"));b.classList.add("chosen");list(b.dataset.filter==="Internasional"?"__none__":"")});
-$("#minus").onclick=()=>{qty=Math.max(1,qty-1);totals()};$("#plus").onclick=()=>{qty=Math.min(20,qty+1);totals()};
-$("#continue").onclick=()=>{if(!$("#date").value){toast("Pilih tanggal keberangkatan terlebih dahulu.");$("#date").focus();return}promo=false;totals();go("payment")};
-$$('input[name="pay"]').forEach(r=>r.onchange=()=>{payment=r.value;$$(".pay").forEach(x=>x.classList.toggle("selected",x.contains(r)))});
-$("#promo-toggle").onclick=()=>$("#promo-entry").classList.toggle("hidden");
-$("#apply").onclick=()=>{if($("#promo-code").value.trim().toUpperCase()==="TRAVEL25"){promo=true;totals();toast("Kode promo berhasil digunakan!")}else toast("Kode promo tidak valid.")};
-$("#pay-now").onclick=()=>{
- const p=P[current],date=$("#date").value;
- const order={code:"OT"+Date.now().toString().slice(-8),name:p.name,loc:p.loc,date,qty,total:p.price*qty+5000-(promo?25000:0),method:payment,img:p.img,status:"Aktif",email:currentUser.email};
- ordered.unshift(order);saveOrders();go("success");
-};
-$("#copy").onclick=async()=>{try{await navigator.clipboard.writeText(ordered[0]?.code||"");$("#copied").textContent="Kode berhasil disalin"}catch(e){$("#copied").textContent=ordered[0]?.code||"Kode booking"}};
-$$("[data-service]").forEach(b=>b.onclick=()=>{let data={"Tiket Pesawat":["✈",350000],"Hotel":["▱",250000],"Tiket Wisata":["▧",75000],"Kuliner":["♨",50000]}[b.dataset.service];cart.push({name:b.dataset.service,icon:data[0],price:data[1]});saveCart();$("#cart-count").textContent=cart.length;toast(b.dataset.service+" ditambahkan ke keranjang")});
-$$("[data-order]").forEach(b=>b.onclick=()=>{$$("[data-order]").forEach(x=>x.classList.remove("chosen"));b.classList.add("chosen");orderTab=b.dataset.order;drawOrders()});
-$("#checkout").onclick=()=>{if(cart.length)toast("Layanan siap diproses. Ini masih simulasi prototype.")};
-$("#auth-switch").onclick=()=>setAuthMode(authMode==="login"?"register":"login");
-$("#auth-form").onsubmit=async e=>{
- e.preventDefault();const email=$("#auth-email").value.trim().toLowerCase(),password=$("#auth-password").value;
- const users=readUsers(),passwordHash=await hashPassword(password);
- if(authMode==="register"){
-  const name=$("#auth-name").value.trim();
-  if(!name){toast("Isi nama lengkap terlebih dahulu.");return}
-  if(users.some(u=>u.email===email)){toast("Email sudah terdaftar. Silakan masuk.");return}
-  users.push({name,email,passwordHash,role:"user"});saveUsers(users);
-  toast("Pendaftaran berhasil. Silakan masuk.");
-  setAuthMode("login");$("#auth-password").value="";return;
- }
- const user=users.find(u=>u.email===email&&u.passwordHash===passwordHash);
- if(!user){toast("Email atau password belum sesuai.");return}
- currentUser={name:user.name,email:user.email,role:user.role};sessionStorage.setItem("ot_session",JSON.stringify(currentUser));
- refreshProfile();go("home");toast("Selamat datang, "+user.name+"!");
-};
-$("#logout-btn").onclick=()=>{sessionStorage.removeItem("ot_session");currentUser=null;showAuth();toast("Kamu sudah keluar dari akun.")};
-async function init(){
- try{await openDB();await seedAdmin();const saved=sessionStorage.getItem("ot_session");if(saved){currentUser=JSON.parse(saved);refreshProfile()}await applySavedPhotos()}catch(e){console.warn("Penyimpanan lokal tidak tersedia",e)}
- list();totals();$("#cart-count").textContent=cart.length;
- if(currentUser)go("home");else showAuth();
-}
+/* OneTrip demo: catalog, booking, non-package services, profile and admin photo manager.
+   Authentication and records use browser storage only; this is not production authentication/payment. */
+const IMG=(id,w=1100)=>`https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=85`;
+const packages=[
+{id:'jogja',name:'Jogja Heritage Trip',loc:'Yogyakarta',region:'Jawa Tengah',category:'Budaya',price:650000,duration:'3 Hari 2 Malam',rating:'4.9',tags:['Candi','Budaya','Kuliner'],desc:'Menjelajahi Candi Borobudur, Keraton Yogyakarta, Malioboro, dan menikmati kuliner khas. Cocok untuk perjalanan budaya bersama teman atau keluarga.',images:[IMG('photo-1596402184320-417e7178b2cd'),IMG('photo-1584810359583-96fc3448beaa'),IMG('photo-1598887142487-3c854d4f9c1f')]},
+{id:'bali',name:'Bali Island Escape',loc:'Bali',region:'Bali',category:'Pantai',price:1450000,duration:'4 Hari 3 Malam',rating:'4.9',tags:['Pantai','Alam','Budaya'],desc:'Nikmati pantai tropis, pura ikonik, sunset, dan suasana pulau yang menenangkan. Paket pilihan untuk liburan santai maupun petualangan.',images:[IMG('photo-1537996194471-e657df975ab4'),IMG('photo-1518548419970-58e3b4079ab2'),IMG('photo-1519046904884-53103b34b206')]},
+{id:'bandung',name:'Bandung Nature & Culinary',loc:'Bandung',region:'Jawa Barat',category:'Alam',price:575000,duration:'2 Hari 1 Malam',rating:'4.8',tags:['Alam','Kuliner'],desc:'Wisata udara sejuk, kebun teh, kawasan pegunungan, dan berburu kuliner khas Bandung dalam perjalanan singkat.',images:[IMG('photo-1519681393784-d120267933ba'),IMG('photo-1500530855697-b586d89ba3ee'),IMG('photo-1470770841072-f978cf4d019e')]},
+{id:'labuanbajo',name:'Labuan Bajo Sailing',loc:'Labuan Bajo',region:'Nusa Tenggara Timur',category:'Pantai',price:2850000,duration:'3 Hari 2 Malam',rating:'4.9',tags:['Pantai','Bahari','Alam'],desc:'Jelajahi gugusan pulau, panorama laut biru, dan pengalaman berlayar di kawasan Labuan Bajo. Perjalanan dirancang untuk pecinta alam.',images:[IMG('photo-1516690561799-46d8f74f9abf'),IMG('photo-1501785888041-af3ef285b470'),IMG('photo-1464822759023-fed622ff2c3b')]},
+{id:'lombok',name:'Lombok Beach Discovery',loc:'Lombok',region:'Nusa Tenggara Barat',category:'Pantai',price:1250000,duration:'3 Hari 2 Malam',rating:'4.8',tags:['Pantai','Alam'],desc:'Menikmati pantai berpasir putih, bukit hijau, dan suasana pulau Lombok yang nyaman untuk liburan.',images:[IMG('photo-1500375592092-40eb2168fd21'),IMG('photo-1473116763249-2faaef81ccda'),IMG('photo-1507525428034-b723cf961d3e')]},
+{id:'rajaampat',name:'Raja Ampat Blue Paradise',loc:'Raja Ampat',region:'Papua Barat Daya',category:'Pantai',price:5200000,duration:'4 Hari 3 Malam',rating:'5.0',tags:['Bahari','Alam','Pantai'],desc:'Menyaksikan panorama karst dan perairan jernih Raja Ampat. Cocok untuk wisata alam dan pengalaman bahari.',images:[IMG('photo-1510414842594-a61c69b5ae57'),IMG('photo-1500375592092-40eb2168fd21'),IMG('photo-1473116763249-2faaef81ccda')]},
+{id:'bromo',name:'Bromo Sunrise Adventure',loc:'Gunung Bromo',region:'Jawa Timur',category:'Alam',price:890000,duration:'2 Hari 1 Malam',rating:'4.9',tags:['Gunung','Alam','Sunrise'],desc:'Menyaksikan matahari terbit, lautan pasir, dan lanskap pegunungan di kawasan Bromo dengan perjalanan terorganisir.',images:[IMG('photo-1500534623283-312aade485b7'),IMG('photo-1464822759023-fed622ff2c3b'),IMG('photo-1470770841072-f978cf4d019e')]},
+{id:'malang',name:'Malang Batu Family Trip',loc:'Malang',region:'Jawa Timur',category:'Alam',price:720000,duration:'3 Hari 2 Malam',rating:'4.8',tags:['Keluarga','Alam','Kuliner'],desc:'Liburan keluarga di kawasan Batu dan Malang, menikmati taman rekreasi, udara sejuk, dan kuliner lokal.',images:[IMG('photo-1470770841072-f978cf4d019e'),IMG('photo-1500530855697-b586d89ba3ee'),IMG('photo-1501785888041-af3ef285b470')]},
+{id:'dieng',name:'Dieng Highland Journey',loc:'Dieng',region:'Jawa Tengah',category:'Alam',price:480000,duration:'2 Hari 1 Malam',rating:'4.7',tags:['Pegunungan','Alam','Budaya'],desc:'Menjelajahi dataran tinggi Dieng, telaga, kawah, dan kompleks candi dengan suasana pegunungan yang sejuk.',images:[IMG('photo-1464822759023-fed622ff2c3b'),IMG('photo-1500530855697-b586d89ba3ee'),IMG('photo-1470770841072-f978cf4d019e')]},
+{id:'belitung',name:'Belitung Island Hopping',loc:'Belitung',region:'Kepulauan Bangka Belitung',category:'Pantai',price:1750000,duration:'3 Hari 2 Malam',rating:'4.8',tags:['Pantai','Bahari'],desc:'Menikmati batu granit, pantai berair jernih, dan island hopping di pulau-pulau cantik Belitung.',images:[IMG('photo-1507525428034-b723cf961d3e'),IMG('photo-1519046904884-53103b34b206'),IMG('photo-1500375592092-40eb2168fd21')]},
+{id:'makassar',name:'Makassar & Rammang-Rammang',loc:'Makassar',region:'Sulawesi Selatan',category:'Alam',price:1350000,duration:'3 Hari 2 Malam',rating:'4.7',tags:['Alam','Budaya','Kuliner'],desc:'Perpaduan wisata kota, kuliner khas Makassar, dan panorama alam karst Rammang-Rammang.',images:[IMG('photo-1500530855697-b586d89ba3ee'),IMG('photo-1501785888041-af3ef285b470'),IMG('photo-1518837695005-2083093ee35b')]},
+{id:'medan',name:'Medan Lake Toba Escape',loc:'Medan & Danau Toba',region:'Sumatera Utara',category:'Alam',price:1650000,duration:'4 Hari 3 Malam',rating:'4.8',tags:['Danau','Alam','Budaya'],desc:'Mengunjungi Danau Toba dan kawasan sekitarnya, menikmati panorama dan mengenal budaya lokal Sumatera Utara.',images:[IMG('photo-1470770841072-f978cf4d019e'),IMG('photo-1501785888041-af3ef285b470'),IMG('photo-1464822759023-fed622ff2c3b')]},
+{id:'singapore',name:'Singapore City Highlights',loc:'Singapura',region:'Asia Tenggara',category:'Internasional',price:2950000,duration:'3 Hari 2 Malam',rating:'4.8',tags:['Kota','Internasional'],desc:'Jelajahi landmark kota modern, taman kota, kawasan belanja, dan spot foto populer di Singapura.',images:[IMG('photo-1525625293386-3f8f99389edd'),IMG('photo-1508009603885-50cf7c579365'),IMG('photo-1519501025264-65ba15a82390')]},
+{id:'thailand',name:'Bangkok Culture & Food',loc:'Bangkok',region:'Thailand',category:'Internasional',price:3250000,duration:'4 Hari 3 Malam',rating:'4.8',tags:['Budaya','Kuliner','Internasional'],desc:'Mengenal kuil bersejarah, pasar, dan ragam kuliner Thailand dalam perjalanan kota yang seru.',images:[IMG('photo-1508009603885-50cf7c579365'),IMG('photo-1528181304800-259b08848526'),IMG('photo-1500530855697-b586d89ba3ee')]},
+{id:'japan',name:'Japan Spring Experience',loc:'Tokyo & Kyoto',region:'Jepang',category:'Internasional',price:9800000,duration:'6 Hari 5 Malam',rating:'4.9',tags:['Budaya','Kota','Internasional'],desc:'Menjelajahi perpaduan kota modern, kuil tradisional, taman, dan pengalaman budaya Jepang.',images:[IMG('photo-1493976040374-85c8e12f0c0e'),IMG('photo-1545569341-9eb8b30979d9'),IMG('photo-1490806843957-31f4c9a91c65')]}
+];
+const services=[
+{id:'flight',name:'Tiket Pesawat',desc:'Cari penerbangan untuk rute domestik maupun internasional.',price:650000,unit:'penumpang',from:'Kota asal',to:'Kota tujuan',date:'Tanggal berangkat',images:[IMG('photo-1436491865332-7a61a109cc05'),IMG('photo-1517479149777-5f3b1511d5ad'),IMG('photo-1542296332-2e4473faf563')]},
+{id:'hotel',name:'Hotel & Penginapan',desc:'Pilih akomodasi nyaman untuk waktu istirahat selama perjalanan.',price:450000,unit:'kamar',from:'Kota / area hotel',to:'Nama hotel / tipe kamar',date:'Tanggal check-in',images:[IMG('photo-1566073771259-6a8506099945'),IMG('photo-1571896349842-33c89424de2d'),IMG('photo-1611892440504-42a792e24d32')]},
+{id:'ticket',name:'Tiket Wisata',desc:'Pilih tiket masuk destinasi, taman rekreasi, museum, dan atraksi wisata.',price:85000,unit:'tiket',from:'Kota / destinasi',to:'Nama tempat wisata',date:'Tanggal kunjungan',images:[IMG('photo-1519681393784-d120267933ba'),IMG('photo-1537996194471-e657df975ab4'),IMG('photo-1596402184320-417e7178b2cd')]},
+{id:'food',name:'Kuliner & Rekomendasi',desc:'Rencanakan pengalaman kuliner dan reservasi tempat makan favorit.',price:120000,unit:'orang',from:'Kota / area kuliner',to:'Restoran / jenis kuliner',date:'Tanggal kunjungan',images:[IMG('photo-1504674900247-0877df9cc836'),IMG('photo-1555939594-58d7cb561ad1'),IMG('photo-1547592180-85f173990554')]}
+];
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],fmt=n=>'Rp '+Number(n||0).toLocaleString('id-ID');
+let currentUser=null,authMode='login',currentPackage='jogja',qty=1,payment='GoPay',promo=false,orderTab='Aktif',serviceCurrent=null,serviceQty=1,serviceImages=[],serviceGalleryIndex=0,galleryIndex=0,db=null,activeOrderCode='';
+let cart=[],orders=[],wishlist=[];
+function toast(s){const t=$('#toast');t.textContent=s;t.classList.add('show');clearTimeout(window._toastTimer);window._toastTimer=setTimeout(()=>t.classList.remove('show'),2400)}
+function key(k){return `ot_${(currentUser?.email||'guest').replace(/[^a-z0-9]/gi,'_')}_${k}`}
+function readUsers(){try{return JSON.parse(localStorage.getItem('ot_users')||'[]')}catch{return []}}
+function saveUsers(v){localStorage.setItem('ot_users',JSON.stringify(v))}
+async function hashPassword(s){const b=new TextEncoder().encode(s),d=await crypto.subtle.digest('SHA-256',b);return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function seedAdmin(){const u=readUsers();if(!u.some(x=>x.email==='admin@onetrip.demo')){u.push({name:'Admin OneTrip',email:'admin@onetrip.demo',passwordHash:await hashPassword('admin123'),role:'admin',phone:'',photo:''});saveUsers(u)}}
+function loadAccountData(){try{cart=JSON.parse(localStorage.getItem(key('cart'))||'[]');orders=JSON.parse(localStorage.getItem(key('orders'))||'[]');wishlist=JSON.parse(localStorage.getItem(key('wishlist'))||'[]')}catch{cart=[];orders=[];wishlist=[]}}
+function persist(k,v){localStorage.setItem(key(k),JSON.stringify(v))}
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('OneTripLocalDB',2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('photos'))d.createObjectStore('photos')};r.onsuccess=()=>{db=r.result;res(db)};r.onerror=()=>rej(r.error)})}
+function photoStore(mode='readonly'){return db.transaction('photos',mode).objectStore('photos')}
+function dbPut(id,blob){return new Promise((res,rej)=>{const r=photoStore('readwrite').put(blob,id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+function dbGet(id){return new Promise((res,rej)=>{const r=photoStore().get(id);r.onsuccess=()=>res(r.result||null);r.onerror=()=>rej(r.error)})}
+function dbDel(id){return new Promise((res,rej)=>{const r=photoStore('readwrite').delete(id);r.onsuccess=()=>res();r.onerror=()=>rej(r.error)})}
+function go(id){if(!currentUser&&id!=='auth'){showAuth();return}if(id==='admin'&&currentUser.role!=='admin'){toast('Menu ini khusus admin.');id='profile'}document.body.classList.remove('logged-out');$$('.screen').forEach(x=>x.classList.toggle('active',x.id===id));$$('[data-go]').forEach(x=>x.classList.toggle('active',x.dataset.go===id));window.scrollTo({top:0,behavior:'smooth'});if(id==='cart')drawCart();if(id==='orders')drawOrders();if(id==='admin')drawAdmin();if(id==='profile')refreshProfile()}
+function showAuth(){$$('.screen').forEach(x=>x.classList.toggle('active',x.id==='auth'))}
+function setAuthMode(m){authMode=m;const reg=m==='register';$('#auth-title').textContent=reg?'Buat Akun OneTrip':'Masuk ke OneTrip';$('#auth-desc').textContent=reg?'Daftar untuk menyimpan perjalananmu.':'Masuk untuk mulai menjelajahi OneTrip.';$('#name-field').classList.toggle('hidden',!reg);$('#auth-name').required=reg;$('#auth-submit').textContent=reg?'Daftar Sekarang →':'Masuk →';$('#auth-switch-label').textContent=reg?'Sudah punya akun?':'Belum punya akun?';$('#auth-switch').textContent=reg?'Masuk':'Daftar'}
+function refreshProfile(){if(!currentUser)return;$('#profile-name').textContent=currentUser.name;$('#profile-email').textContent=currentUser.email;$('#profile-edit-name').value=currentUser.name||'';$('#profile-phone').value=currentUser.phone||'';$('#profile-role').textContent=currentUser.role==='admin'?'✦ Administrator':'✦ OneTrip Member';const av=$('#profile-avatar');av.textContent=(currentUser.name||'U').trim().charAt(0).toUpperCase();av.style.backgroundImage=currentUser.photo?`url(${currentUser.photo})`:'';$$('.admin-nav,.admin-profile').forEach(x=>x.classList.toggle('hidden',currentUser.role!=='admin'))}
+function renderHome(){const top=packages.slice(0,8);$('#home-destinations').innerHTML=top.map(p=>`<button class="dest-card" data-open-pkg="${p.id}"><img src="${p.images[0]}" alt="${p.loc}" loading="lazy"><b>${p.loc}</b><small>${p.category} · mulai ${fmt(p.price)}</small></button>`).join('');$('#home-services').innerHTML=services.map(s=>serviceCard(s)).join('');bindServiceCards()}
+function serviceCard(s){return `<button class="service-card" data-open-service="${s.id}"><img src="${s.images[0]}" alt="${s.name}" loading="lazy"><div><b>${s.name}</b><small>${s.desc}</small><strong>Mulai ${fmt(s.price)}</strong></div></button>`}
+function renderPackages(q='',filter='Semua'){const list=packages.filter(p=>(`${p.name} ${p.loc} ${p.region} ${p.tags.join(' ')}`).toLowerCase().includes(q.toLowerCase())&&(filter==='Semua'||p.category===filter||p.tags.includes(filter)));$('#pkg-list').innerHTML=list.map(p=>`<article class="pkg-card" data-open-pkg="${p.id}"><img src="${p.images[0]}" alt="${p.loc}" loading="lazy"><div class="pkg-info"><h3>${p.name}</h3><small>📍 ${p.loc} · ${p.duration}</small><div class="rating">★ ${p.rating} <small>· Wisata pilihan</small></div><strong>${fmt(p.price)} <em>/orang</em></strong></div></article>`).join('')||'<div class="empty">Destinasi belum ditemukan. Coba kata kunci lain.</div>';$$('[data-open-pkg]').forEach(el=>el.onclick=()=>showPackage(el.dataset.openPkg))}
+function showPackage(id){currentPackage=id;const p=packages.find(x=>x.id===id);if(!p)return;galleryIndex=0;renderGallery(p.images,'detail-gallery','gallery-count');$('#detail-name').textContent=p.name;$('#detail-price').textContent=fmt(p.price);$('#detail-bottom').textContent=fmt(p.price);$('#detail-desc').textContent=p.desc;$('#detail-meta').innerHTML=[p.loc,p.region,p.duration,...p.tags].map(x=>`<span>${x}</span>`).join('');$('#booking-img').src=p.images[0];$('#booking-name').textContent=p.name;$('#booking-price').textContent=fmt(p.price)+' / orang';$('#wish-btn').textContent=wishlist.includes(id)?'♥ Tersimpan':'♡ Simpan';qty=1;updatePackageTotals();go('detail')}
+function renderGallery(images,id,countId){const box=$('#'+id);box.innerHTML=images.map((src,i)=>`<img src="${src}" alt="Foto ${i+1}" loading="lazy">`).join('');box.onscroll=()=>{const w=box.clientWidth;const n=Math.round(box.scrollLeft/w);if(id==='detail-gallery')galleryIndex=n;else serviceGalleryIndex=n;$('#'+countId).textContent=`${n+1} / ${images.length}`};$('#'+countId).textContent=`1 / ${images.length}`}
+function shiftGallery(id,delta){const box=$('#'+id);const max=Math.max(0,box.children.length-1);const n=Math.max(0,Math.min(max,Math.round(box.scrollLeft/box.clientWidth)+delta));box.scrollTo({left:n*box.clientWidth,behavior:'smooth'})}
+function updatePackageTotals(){const p=packages.find(x=>x.id===currentPackage);if(!p)return;const sub=p.price*qty,total=sub+5000;$('#qty').textContent=qty;$('#subtotal').textContent=fmt(sub);$('#total').textContent=fmt(total);$('#pay-total').textContent=fmt(Math.max(0,total-(promo?25000:0)))}
+function openService(id){serviceCurrent=services.find(s=>s.id===id);if(!serviceCurrent)return;serviceQty=1;serviceGalleryIndex=0;renderGallery(serviceCurrent.images,'service-gallery','service-gallery-count');$('#service-title').textContent=serviceCurrent.name;$('#service-desc').textContent=serviceCurrent.desc;$('#service-from-label').textContent=serviceCurrent.from;$('#service-to-label').textContent=serviceCurrent.to;$('#service-date-label').textContent=serviceCurrent.date;$('#service-from').value='';$('#service-to').value='';$('#service-date').value='';$('#service-qty').textContent='1';$('#service-unit').textContent=serviceCurrent.unit;$('#service-price').textContent=fmt(serviceCurrent.price);go('service-detail')}
+function bindServiceCards(){$$('[data-open-service]').forEach(el=>el.onclick=()=>openService(el.dataset.openService))}
+function addServiceToCart(){const from=$('#service-from').value.trim(),to=$('#service-to').value.trim(),date=$('#service-date').value;if(!from||!to||!date){toast('Lengkapi lokasi, tujuan/pilihan, dan tanggal.');return}const s=serviceCurrent;cart.push({id:s.id+'-'+Date.now(),type:'service',name:s.name,detail:`${from} → ${to}`,date,qty:serviceQty,price:s.price*serviceQty,img:s.images[0],icon:'✦'});persist('cart',cart);updateCartCount();toast(s.name+' ditambahkan ke keranjang.');go('cart')}
+function updateCartCount(){$('#cart-count').textContent=cart.length}
+function drawCart(){updateCartCount();const box=$('#cart-items');if(!cart.length){box.innerHTML='<div class="empty">🧳<b>Keranjangmu masih kosong</b><p>Tambahkan paket wisata atau layanan perjalanan.</p><button class="outline" data-go="nonpackage">Jelajahi layanan</button></div>';$('#cart-cost').classList.remove('visible');return}box.innerHTML=cart.map((x,i)=>`<div class="cart-row"><img src="${x.img||''}" alt=""><div><b>${x.name}</b><small>${x.detail||x.date||'Paket wisata'} ${x.qty?`· ${x.qty} ${x.type==='package'?'orang':''}`:''}</small><b>${fmt(x.price)}</b></div><button data-remove="${i}" aria-label="Hapus">×</button></div>`).join('');$('#cart-cost').classList.add('visible');$('#cart-total').textContent=fmt(cart.reduce((a,x)=>a+x.price,0));$$('[data-remove]').forEach(b=>b.onclick=()=>{cart.splice(+b.dataset.remove,1);persist('cart',cart);drawCart()})}
+function addPackageToCart(){const p=packages.find(x=>x.id===currentPackage),date=$('#date').value;if(!date){toast('Pilih tanggal keberangkatan.');$('#date').focus();return}cart.push({id:p.id+'-'+Date.now(),type:'package',name:p.name,detail:p.loc,date,qty,price:p.price*qty+5000,img:p.images[0],icon:'✈'});persist('cart',cart);updateCartCount();promo=false;toast('Paket ditambahkan ke keranjang.');go('cart')}
+function drawOrders(){const c=$('#order-content');const shown=orders.filter(o=>orderTab==='Aktif'?o.status!=='Selesai':o.status==='Selesai');if(!shown.length){c.innerHTML=`<div class="empty">${orderTab==='Aktif'?'🧭':'✓'}<b>${orderTab==='Aktif'?'Belum ada pesanan aktif':'Belum ada perjalanan selesai'}</b><p>Pesanan yang kamu buat akan muncul di sini.</p><button class="outline" data-go="packages">Cari perjalanan</button></div>`;return}c.innerHTML=shown.map(o=>`<div class="cart-row"><img src="${o.img||''}" alt=""><div><b>${o.name}</b><small>${o.code} · ${o.date||'-'}</small><small>${o.detail||''}</small><small style="color:var(--green)">● ${o.status}</small><b>${fmt(o.total)}</b></div></div>`).join('')}
+function drawAdmin(){if(currentUser?.role!=='admin')return;$('#admin-package-count').textContent=packages.length;$('#admin-order-count').textContent=orders.length;$('#admin-user-count').textContent=readUsers().length;$('#admin-packages').innerHTML=packages.map(p=>`<div class="admin-item"><img src="${p.images[0]}" alt="${p.loc}"><div class="admin-copy"><b>${p.name}</b><small>${p.loc} · ${p.images.length} foto galeri</small><label class="outline upload-label">Ganti foto galeri<input type="file" accept="image/*" multiple data-upload="${p.id}" hidden></label></div></div>`).join('');$$('[data-upload]').forEach(input=>input.onchange=async e=>{const files=[...e.target.files].slice(0,6);if(!files.length)return;try{const p=packages.find(x=>x.id===input.dataset.upload),newUrls=[];for(let old=0;old<6;old++)await dbDel(`${p.id}_${old}`);for(let i=0;i<files.length;i++){const f=files[i];if(!f.type.startsWith('image/')||f.size>8*1024*1024)throw Error('Pilih foto JPG/PNG maksimal 8 MB.');const bitmap=await createImageBitmap(f),canvas=document.createElement('canvas'),scale=Math.min(1,1500/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',.84));const id=`${p.id}_${i}`;await dbPut(id,blob);newUrls.push(URL.createObjectURL(blob))}p.images=newUrls;toast('Foto galeri '+p.loc+' berhasil diperbarui pada perangkat ini.');drawAdmin()}catch(err){toast(err.message||'Foto gagal diproses.')}})}
+async function restoreAdminPhotos(){for(const p of packages){const arr=[];for(let i=0;i<6;i++){const b=await dbGet(`${p.id}_${i}`);if(!b)break;arr.push(URL.createObjectURL(b))}if(arr.length)p.images=arr}}
+function saveProfile(){const name=$('#profile-edit-name').value.trim(),phone=$('#profile-phone').value.trim();if(!name){toast('Nama tidak boleh kosong.');return}currentUser.name=name;currentUser.phone=phone;const users=readUsers(),i=users.findIndex(u=>u.email===currentUser.email);if(i>=0){users[i].name=name;users[i].phone=phone;users[i].photo=currentUser.photo||'';saveUsers(users)}sessionStorage.setItem('ot_session',JSON.stringify(currentUser));refreshProfile();toast('Profil berhasil diperbarui.')}
+function compressImage(file,max=600){return new Promise((res,rej)=>{if(!file.type.startsWith('image/')||file.size>8*1024*1024){rej(Error('Pilih gambar maksimal 8 MB.'));return}const fr=new FileReader();fr.onload=()=>{const img=new Image();img.onload=()=>{const c=document.createElement('canvas'),s=Math.min(1,max/Math.max(img.width,img.height));c.width=img.width*s;c.height=img.height*s;c.getContext('2d').drawImage(img,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.82))};img.onerror=rej;img.src=fr.result};fr.onerror=rej;fr.readAsDataURL(file)})}
+async function finishPayment(){if(!cart.length){toast('Keranjang masih kosong.');return}const code='OT'+Date.now().toString().slice(-8),date=new Date().toISOString().slice(0,10),total=cart.reduce((a,x)=>a+x.price,0),finalTotal=Math.max(0,total-(promo?25000:0));const order={code,date,total:finalTotal,method:payment,status:'Aktif',items:cart.map(x=>({...x})),name:cart.length===1?cart[0].name:`${cart.length} layanan perjalanan`,detail:cart.map(x=>x.detail||x.name).join(' • '),img:cart[0].img,email:currentUser.email};orders.unshift(order);persist('orders',orders);cart=[];persist('cart',cart);updateCartCount();activeOrderCode=code;$('#success-code').textContent=code;$('#copied').textContent='';promo=false;go('success')}
+// Navigation and interactions
+$$('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
+$('#auth-switch').onclick=()=>setAuthMode(authMode==='login'?'register':'login');
+$('#auth-form').onsubmit=async e=>{e.preventDefault();const email=$('#auth-email').value.trim().toLowerCase(),password=$('#auth-password').value,users=readUsers(),passwordHash=await hashPassword(password);if(authMode==='register'){const name=$('#auth-name').value.trim();if(!name){toast('Isi nama lengkap.');return}if(users.some(u=>u.email===email)){toast('Email sudah terdaftar.');return}users.push({name,email,passwordHash,role:'user',phone:'',photo:''});saveUsers(users);toast('Akun berhasil dibuat. Silakan masuk.');setAuthMode('login');$('#auth-password').value='';return}const u=users.find(x=>x.email===email&&x.passwordHash===passwordHash);if(!u){toast('Email atau password belum sesuai.');return}currentUser={name:u.name,email:u.email,role:u.role,phone:u.phone||'',photo:u.photo||''};sessionStorage.setItem('ot_session',JSON.stringify(currentUser));loadAccountData();refreshProfile();go('home');toast('Selamat datang, '+u.name+'!')};
+$('#dest-btn').onclick=()=>{const q=$('#dest-search').value.trim();go('packages');$('#pkg-search').value=q;renderPackages(q)};$('#dest-search').onkeydown=e=>{if(e.key==='Enter')$('#dest-btn').click()};$('#pkg-search').oninput=e=>renderPackages(e.target.value,document.querySelector('#package-filters .chosen')?.dataset.filter||'Semua');
+$$('#package-filters button').forEach(b=>b.onclick=()=>{$$('#package-filters button').forEach(x=>x.classList.remove('chosen'));b.classList.add('chosen');renderPackages($('#pkg-search').value,b.dataset.filter)});
+$('#gallery-prev').onclick=()=>shiftGallery('detail-gallery',-1);$('#gallery-next').onclick=()=>shiftGallery('detail-gallery',1);$('#service-prev').onclick=()=>shiftGallery('service-gallery',-1);$('#service-next').onclick=()=>shiftGallery('service-gallery',1);
+$('#minus').onclick=()=>{qty=Math.max(1,qty-1);updatePackageTotals()};$('#plus').onclick=()=>{qty=Math.min(20,qty+1);updatePackageTotals()};$('#continue').onclick=addPackageToCart;
+$('#service-minus').onclick=()=>{serviceQty=Math.max(1,serviceQty-1);$('#service-qty').textContent=serviceQty;$('#service-price').textContent=fmt(serviceCurrent.price*serviceQty)};$('#service-plus').onclick=()=>{serviceQty=Math.min(20,serviceQty+1);$('#service-qty').textContent=serviceQty;$('#service-price').textContent=fmt(serviceCurrent.price*serviceQty)};$('#add-service').onclick=addServiceToCart;
+$('#wish-btn').onclick=()=>{if(wishlist.includes(currentPackage))wishlist=wishlist.filter(x=>x!==currentPackage);else wishlist.push(currentPackage);persist('wishlist',wishlist);$('#wish-btn').textContent=wishlist.includes(currentPackage)?'♥ Tersimpan':'♡ Simpan';toast('Wishlist diperbarui.')};$('#wishlist-open').onclick=()=>{const fav=packages.filter(p=>wishlist.includes(p.id));if(!fav.length){toast('Wishlist masih kosong.');return}go('packages');$('#pkg-search').value='';$('#pkg-list').innerHTML=fav.map(p=>`<article class="pkg-card" data-open-pkg="${p.id}"><img src="${p.images[0]}"><div class="pkg-info"><h3>${p.name}</h3><strong>${fmt(p.price)}</strong></div></article>`).join('');$$('[data-open-pkg]').forEach(x=>x.onclick=()=>showPackage(x.dataset.openPkg))};
+$$('input[name="pay"]').forEach(r=>r.onchange=()=>{payment=r.value;$$('.pay').forEach(x=>x.classList.toggle('selected',x.contains(r)))});$('#promo-toggle').onclick=()=>$('#promo-entry').classList.toggle('hidden');$('#apply').onclick=()=>{if($('#promo-code').value.trim().toUpperCase()==='TRAVEL25'){promo=true;toast('Promo demo berhasil digunakan.')}else toast('Kode promo tidak valid.');$('#pay-total').textContent=fmt(Math.max(0,cart.reduce((a,x)=>a+x.price,0)-(promo?25000:0)))};$('#pay-now').onclick=finishPayment;$('#checkout').onclick=()=>{if(!cart.length){toast('Keranjang masih kosong.');return}$('#pay-total').textContent=fmt(cart.reduce((a,x)=>a+x.price,0));go('payment')};
+$$('[data-order]').forEach(b=>b.onclick=()=>{$$('[data-order]').forEach(x=>x.classList.remove('chosen'));b.classList.add('chosen');orderTab=b.dataset.order;drawOrders()});$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(activeOrderCode);$('#copied').textContent='Kode booking berhasil disalin.'}catch{$('#copied').textContent=activeOrderCode}};
+$('#profile-photo-input').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{currentUser.photo=await compressImage(f);const users=readUsers(),i=users.findIndex(u=>u.email===currentUser.email);if(i>=0){users[i].photo=currentUser.photo;saveUsers(users)}sessionStorage.setItem('ot_session',JSON.stringify(currentUser));refreshProfile();toast('Foto profil berhasil diganti.')}catch(err){toast(err.message)}};$('#save-profile').onclick=saveProfile;$('#logout-btn').onclick=()=>{sessionStorage.removeItem('ot_session');currentUser=null;cart=[];orders=[];wishlist=[];showAuth();toast('Kamu sudah keluar dari akun.')};
+$('#admin-packages').addEventListener('click',()=>{});
+async function init(){try{await openDB();await seedAdmin();await restoreAdminPhotos()}catch(e){console.warn('Penyimpanan browser tidak tersedia',e)}const saved=sessionStorage.getItem('ot_session');if(saved){try{currentUser=JSON.parse(saved);loadAccountData();refreshProfile();go('home')}catch{showAuth()}}else showAuth();renderHome();renderPackages();updateCartCount();$('#service-price').textContent=fmt(0);setAuthMode('login')}
 init();

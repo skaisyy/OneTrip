@@ -1,41 +1,26 @@
-# OneTrip — Travel App Prototype (PWA + Demo Login)
+# OneTrip — Explore More, Travel Better
 
-Prototype aplikasi perjalanan wisata OneTrip dengan login/register demo, pemesanan simulasi, penyimpanan lokal, pengelolaan foto destinasi, dan dukungan PWA.
+OneTrip is a responsive travel-app prototype / Progressive Web App (PWA).
 
-## Menjalankan project
-1. Ekstrak folder ZIP.
-2. Jalankan melalui server lokal seperti XAMPP (`htdocs`) atau deploy ke hosting HTTPS seperti Vercel.
-3. Buka alamat project melalui browser.
-4. Buat akun baru, atau gunakan akun admin demo di bawah.
+## Main features
+- Registration, login, logout, and separate demo admin role.
+- 15+ destination packages with search and category filters.
+- Destination detail gallery with swipe / previous-next controls.
+- Non-package services: flight tickets, hotels, attraction tickets, and culinary planning.
+- Cart, demo checkout, payment-method selection, and order history.
+- User profile editing, phone number, and profile photo upload.
+- Wishlist.
+- Admin dashboard to replace destination gallery photos (multiple image upload).
+- PWA manifest, service worker, and app icons.
 
-> Catatan: gunakan `localhost` atau HTTPS. Service worker, IndexedDB, dan Web Crypto tidak tersedia penuh jika `index.html` dibuka langsung melalui `file://`.
-
-## Akun admin demo
+## Demo admin
 - Email: `admin@onetrip.demo`
 - Password: `admin123`
 
-Admin demo dapat membuka menu Profil → Kelola Foto Wisata untuk mengganti foto Jogja, Bali, dan Bandung.
+## Important limitations
+This is a front-end demonstration. Accounts, profile photos, cart, wishlist, orders, and admin photo changes are stored in the current browser/device (localStorage / IndexedDB). They are not shared between users' devices and are not backed by a real online database. Payment is simulated; no real payment is charged. Flight, hotel, attraction, and culinary prices/availability are illustrative and are not connected to providers.
 
-## Penyimpanan data
-- `localStorage`: akun demo (password disimpan sebagai hash SHA-256), keranjang, dan pesanan.
-- `sessionStorage`: sesi login pada tab/browser.
-- `IndexedDB`: file foto destinasi yang diunggah admin.
-- `manifest.json`: metadata instalasi PWA.
-- `sw.js`: service worker untuk cache app shell.
+For production use, connect a secure backend/database, implement server-side authentication and role permissions, store images in cloud storage, and integrate real booking/payment providers. Do not use the demo admin password in a production system.
 
-Data disimpan pada browser/perangkat yang digunakan. Data tidak tersinkron otomatis ke perangkat lain dan dapat hilang jika data situs/browser dihapus.
-
-## PWA
-File PWA:
-- `manifest.json`
-- `sw.js`
-- `icons/icon-192.png`
-- `icons/icon-512.png`
-
-Setelah deploy ke HTTPS, buka website dan gunakan opsi Install App / Add to Home Screen pada browser yang mendukung. Jika sebelumnya sudah terpasang, lakukan update/reinstall setelah versi baru di-deploy agar perubahan terbaru terbaca.
-
-## Batasan prototype
-Login dan penyimpanan ini hanya untuk demonstrasi tugas. Karena berjalan di sisi browser, bukan autentikasi server yang aman untuk penggunaan publik. Admin demo juga bukan sistem otorisasi yang aman. Pembayaran hanya simulasi; belum terhubung payment gateway. Foto yang diganti tersimpan secara lokal pada browser admin dan tidak otomatis terlihat pada perangkat pengguna lain.
-
-## Kode promo demo
-`TRAVEL25`
+## Deploy
+Upload the contents of this folder to the connected GitHub repository. Vercel should deploy after the commit. If an older PWA version remains visible, close the installed app and refresh the website; the service-worker cache version has been updated.
